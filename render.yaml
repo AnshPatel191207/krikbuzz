@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: krikbuzz-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB
+        value: krikbuzz
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: ADMIN_EMAIL
+        value: admin@krikbuzz.dev
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_NAME
+        value: Krikbuzz Admin
+      - key: SIMULATOR_ENABLED
+        value: "true"
+      - key: SIM_INTERVAL_MS
+        value: "2000"

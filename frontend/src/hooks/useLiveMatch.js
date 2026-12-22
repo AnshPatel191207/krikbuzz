@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, mergeBalls, readCache, writeCache } from '../api.js';
+import { api, mergeBalls, readCache, wsUrl, writeCache } from '../api.js';
 
 /**
  * Live match data:
@@ -281,8 +281,7 @@ export function useLiveMatch(matchId, token) {
       if (cancelled) return;
       const existing = wsRef.current;
       if (existing && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) return;
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const url = `${proto}://${window.location.host}/ws?matchId=${encodeURIComponent(matchId)}&since=${lastSeqRef.current}`;
+      const url = wsUrl(matchId, lastSeqRef.current);
       let ws;
       try {
         ws = new WebSocket(url);

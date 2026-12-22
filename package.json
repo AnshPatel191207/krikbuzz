@@ -2,21 +2,14 @@
   "name": "krikbuzz-live",
   "version": "1.0.0",
   "private": true,
-  "description": "Krikbuzz Live - real-time cricket match centre with AI",
-  "type": "module",
-  "workspaces": [
-    "server",
-    "client"
-  ],
+  "description": "Krikbuzz Live - real-time cricket match centre with AI (backend + frontend)",
   "scripts": {
-    "dev": "concurrently -n api,web -c cyan,magenta \"npm run dev -w server\" \"npm run dev -w client\"",
-    "build": "npm run build -w client",
-    "start": "node server/src/index.js",
-    "test": "node --test --test-concurrency=1 server/test/unit.test.js server/test/contract.test.js",
-    "test:unit": "node --test server/test/unit.test.js",
-    "icons": "node scripts/gen-icons.mjs"
-  },
-  "devDependencies": {
-    "concurrently": "^9.1.2"
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "test": "npm --prefix backend test",
+    "test:unit": "npm --prefix backend run test:unit"
   }
 }

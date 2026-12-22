@@ -4,32 +4,57 @@ A real-time cricket match centre with AI: live scorecard, ball-by-ball feed with
 
 The demo match (`id: demo`) loops forever and gets one ball every 2 seconds, driven by a built-in simulator.
 
-## Quick start
+## Project layout
+
+Two independent folders, each deployed on its own:
+
+- `backend/` — Node/Express API, WebSocket hub, ball simulator, MongoDB access. Deploy on **Render**.
+- `frontend/` — React/Vite PWA (mobile-first UI). Deploy on **Vercel**.
+
+## Local development
 
 Requirements: Node.js 20+ (tested on 24), npm, and MongoDB (local or Atlas).
 
 ```bash
-npm install
-npm run build      # builds the React client into client/dist
-npm start          # server + API + WebSocket + client on http://127.0.0.1:4000
+npm run install:all       # installs backend/ and frontend/ dependencies
 ```
 
-Open http://127.0.0.1:4000. The server seeds the admin account and the demo match on first start.
-
-For development with hot reload (API on :4000, Vite on :5173 with `/api` and `/ws` proxy):
+Terminal 1 — backend on http://127.0.0.1:4000:
 
 ```bash
-npm run dev
+npm run dev:backend
 ```
 
-### Environment
+Terminal 2 — frontend on http://127.0.0.1:5173 (Vite proxies `/api` and `/ws` to :4000):
 
-Copy `.env.example` to `.env` and edit as needed. Everything works without a `.env` file.
+```bash
+npm run dev:frontend
+```
+
+Open http://127.0.0.1:5173. The backend seeds the admin account and the demo match on first start.
+
+For a production-like local test, build the frontend and serve it with preview (the preview server proxies `/api` and `/ws` to :4000):
+
+```bash
+npm run build                       # builds frontend/dist
+npm --prefix frontend run preview   # serves frontend on :4173
+npm start                           # backend on :4000
+```
+
+In production the backend does not serve the frontend: Vercel serves `frontend/dist` and the browser calls the Render backend through `VITE_API_URL`.
+
+If port 4000 is already in use, stop the other process or use another port (`PORT=4001 npm start`; for local dev also update the proxy target in `frontend/vite.config.js`). The backend prints a short message instead of a raw stack trace when the port is busy or MongoDB is unreachable.
+
+### Backend environment
+
+Copy `backend/.env.example` to `backend/.env` (or a repo-root `.env`) and edit as needed. Everything works without a `.env` file. On Render, set these in the service Environment settings.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `PORT` | `4000` | API + client port |
-| `MONGODB_URI` | `mongodb://127.0.0.1:27017` | For Atlas: `mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/` |
+| `PORT` | `4000` | API + WebSocket port (Render sets this) |
+| `HOST` | `127.0.0.1` (`0.0.0.0` when `NODE_ENV=production`) | Bind address; cloud hosts need `0.0.0.0` |
+| `CLIENT_ORIGIN` | `*` | Allowed browser origins for CORS, comma-separated. Set to your Vercel URL in production |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27017` | For Atlas: `mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority` |
 | `MONGODB_DB` | `krikbuzz` | Krikbuzz uses its own database on the cluster |
 | `JWT_SECRET` | dev value | Change in production |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | `admin@krikbuzz.dev` / `Admin@12345` / `Krikbuzz Admin` | Admin account seeded at startup |
@@ -38,6 +63,50 @@ Copy `.env.example` to `.env` and edit as needed. Everything works without a `.e
 | `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | empty | Optional LLM providers |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | empty | Any OpenAI-compatible endpoint |
 | `REDIS_URL` | empty | Optional Redis for multi-instance WebSocket fan-out (G1) |
+
+### Frontend environment
+
+Copy `frontend/.env.example` to `frontend/.env.local` for custom local builds. On Vercel, set the variable in Project Settings and redeploy (Vite inlines it at build time).
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `VITE_API_URL` | empty (same origin / Vite proxy) | Backend URL on Render, e.g. `https://krikbuzz-backend.onrender.com` (no trailing slash) |
+| `VITE_WS_URL` | derived from `VITE_API_URL` | Optional override for the WebSocket base |
+
+## Deploy (backend on Render, frontend on Vercel)
+
+### 1. MongoDB Atlas
+
+1. Create a free Cluster0. Under **Database Access** create a user; under **Network Access** allow Render (or `0.0.0.0/0` for testing).
+2. Copy the connection string: `mongodb+srv://user:pass@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority`.
+3. Set `MONGODB_URI` on Render and `MONGODB_DB=krikbuzz`. Krikbuzz creates its own database (`krikbuzz`) on the cluster, so existing databases are not touched.
+
+### 2. Backend on Render
+
+The repo includes `render.yaml` at the root.
+
+- **Blueprint:** Render Dashboard → New → Blueprint → pick the GitHub repo. Render reads `render.yaml`: root dir `backend`, build `npm install`, start `npm start`, health check `/api/health`, env `HOST=0.0.0.0`, `NODE_ENV=production`. Fill in `MONGODB_URI`, `CLIENT_ORIGIN` and `ADMIN_PASSWORD` when prompted.
+- **Manual Web Service:** New → Web Service → repo → Root Directory `backend`, Build Command `npm install`, Start Command `npm start`, Health Check Path `/api/health`, runtime Node 20+.
+
+Required environment variables: `MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `CLIENT_ORIGIN` (your Vercel URL), `NODE_ENV=production`, `HOST=0.0.0.0`. Optional: `MONGODB_DB`, LLM keys, `REDIS_URL`. Render sets `PORT` itself.
+
+WebSocket works at `wss://<your-service>.onrender.com/ws?matchId=demo&since=0`. Render's free plan sleeps after inactivity: the first request wakes it (about 30–60 s) and the match resumes from its saved state.
+
+### 3. Frontend on Vercel
+
+1. Vercel Dashboard → Add New → Project → import the GitHub repo.
+2. Root Directory: `frontend`. Framework preset: Vite. `frontend/vercel.json` sets build `npm run build`, output `dist`, SPA rewrites and no-cache headers for `sw.js`.
+3. Environment variable (Production and Preview): `VITE_API_URL=https://<your-service>.onrender.com` (no trailing slash).
+4. Deploy, then set `CLIENT_ORIGIN` on Render to the Vercel domain (comma-separated if you also want preview URLs, e.g. `https://krikbuzz.vercel.app`) and restart the backend.
+
+### 4. Push to GitHub
+
+`.env` files, `node_modules/` and build output are git-ignored. The repo has two lockfiles (`backend/package-lock.json`, `frontend/package-lock.json`) for reproducible installs on Render and Vercel.
+
+```bash
+git remote add origin https://github.com/<you>/<repo>.git
+git push -u origin main
+```
 
 ### LLM setup
 
@@ -50,7 +119,7 @@ GROQ_MODEL=llama-3.1-8b-instant
 
 # or Gemini
 GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-2.0-flash
+GEMINI_MODEL=gemini-3.8-flash
 
 # or OpenRouter
 OPENROUTER_API_KEY=...
@@ -85,7 +154,7 @@ With a key, the LLM adds one-line commentary per ball, context-aware chat modera
 
 ## API contract
 
-Base URL: `http://127.0.0.1:4000`. JSON in and out. Authenticated routes take `Authorization: Bearer <token>`.
+Base URL: `http://127.0.0.1:4000` locally, or your Render URL (`https://<service>.onrender.com`) in production. JSON in and out. Authenticated routes take `Authorization: Bearer <token>`.
 
 | Method and path | Auth | Body / query | Response |
 | --- | --- | --- | --- |
@@ -134,7 +203,7 @@ A stored ball looks like:
 
 ### WebSocket messages
 
-Connect: `ws://127.0.0.1:4000/ws?matchId=demo&since=<last seq you have>` (use `wss://` behind HTTPS).
+Connect: `ws://127.0.0.1:4000/ws?matchId=demo&since=<last seq you have>` locally, or `wss://<service>.onrender.com/ws?...` in production (`ws://` and `http://` also work locally).
 
 Every message is JSON with a `type`:
 
@@ -216,12 +285,14 @@ Ordered by what fails first on a single instance:
 ## Tests
 
 ```bash
-npm test          # unit + contract tests (uses local MongoDB: krikbuzz_test, krikbuzz_test_contract)
-npm run test:unit # engine, scoring, moderation, Ask grounding only
+npm test            # unit + contract tests (uses local MongoDB: krikbuzz_test, krikbuzz_test_contract)
+npm run test:unit   # engine, scoring, moderation, Ask grounding only
 ```
 
-- `server/test/unit.test.js` — cricket engine (strike rotation, extras, over completion, wickets, all out, chase, result), prediction buckets and points, moderation rules, fact answers, LLM grounding rejection.
-- `server/test/contract.test.js` — starts a real server on an ephemeral port with a fresh test database and checks the contract end to end: health, signup/login/roles, admin-only simulate, balls `since`, **50 WebSocket clients receiving each ball in under 1 second**, reconnect replay in order with no duplicates, prediction locking/duplicate/scoring/leaderboard, chat broadcast + 422 moderation + 429 rate limit, Ask answers and refusal, per-ball scorecard correctness, innings summary with 3 highlights, and the round loop keeping `seq` increasing.
+Or run inside `backend/`: `npm test`, `npm run test:unit`.
+
+- `backend/test/unit.test.js` — cricket engine (strike rotation, extras, over completion, wickets, all out, chase, result), prediction buckets and points, moderation rules, fact answers, LLM grounding rejection.
+- `backend/test/contract.test.js` — starts a real server on an ephemeral port with a fresh test database and checks the contract end to end: health, signup/login/roles, admin-only simulate, balls `since`, **50 WebSocket clients receiving each ball in under 1 second**, reconnect replay in order with no duplicates, prediction locking/duplicate/scoring/leaderboard, chat broadcast + 422 moderation + 429 rate limit, Ask answers and refusal, per-ball scorecard correctness, innings summary with 3 highlights, and the round loop keeping `seq` increasing.
 
 Tests always use `mongodb://127.0.0.1:27017` unless `TEST_MONGODB_URI` is set, so they never touch the app database.
 
@@ -239,36 +310,44 @@ There is no browser test runner. The UI was checked by hand in a Chromium previe
 
 ```
 krikbuzz/
-  package.json            npm workspaces + scripts (dev, build, start, test)
-  .env.example
-  scripts/gen-icons.mjs   dependency-free PNG icon generator
-  server/
+  package.json              convenience scripts (install:all, dev:backend, dev:frontend, build, start, test)
+  render.yaml               Render blueprint for the backend
+  .gitignore
+  backend/                  deploy on Render (root directory: backend)
+    package.json
+    .env.example
     src/
-      index.js            entry point
-      server.js           boot: DB, bus, hub, AI, simulator, HTTP
-      app.js              Express routes (contract)
-      auth.js             bcrypt + JWT + role middleware
-      config.js           env config
-      db.js               Mongo connection + indexes
-      hub.js              WebSocket hub, replay-then-live, heartbeat
-      bus.js              local / Redis pub-sub fan-out
-      matchService.js     ball pipeline, predictions, leaderboard, summaries, Ask
-      simulator.js        looping ball simulator
-      engine/cricket.js   pure cricket engine (scoring, strike, over/innings logic)
-      services/llm.js     Groq / Gemini / OpenRouter / OpenAI-compatible client
-      services/ai.js      commentary, moderation, summary with grounding checks
-      services/facts.js   fact sheet, rule-based answers, number verification
-      services/chatGuard.js  local abuse/spam rules
-      services/push.js    Web Push (VAPID)
-    test/                 unit.test.js, contract.test.js, helpers.js
-  client/
+      index.js              entry point (friendly errors for busy port / unreachable DB)
+      server.js             boot: DB, bus, hub, AI, simulator, HTTP
+      app.js                Express routes (contract) + CORS
+      auth.js               bcrypt + JWT + role middleware
+      config.js             env config (PORT, HOST, CLIENT_ORIGIN, Mongo, LLM, Redis)
+      db.js                 Mongo connection + indexes
+      hub.js                WebSocket hub, replay-then-live, heartbeat
+      bus.js                local / Redis pub-sub fan-out
+      matchService.js       ball pipeline, predictions, leaderboard, summaries, Ask
+      simulator.js          looping ball simulator
+      engine/cricket.js     pure cricket engine (scoring, strike, over/innings logic)
+      services/llm.js       Groq / Gemini / OpenRouter / OpenAI-compatible client
+      services/ai.js        commentary, moderation, summary with grounding checks
+      services/facts.js     fact sheet, rule-based answers, number verification
+      services/chatGuard.js local abuse/spam rules
+      services/push.js      Web Push (VAPID)
+    test/                   unit.test.js, contract.test.js, helpers.js
+  frontend/                 deploy on Vercel (root directory: frontend)
+    package.json
+    vercel.json             build/output settings, SPA rewrites, SW headers
+    .env.example            VITE_API_URL, VITE_WS_URL
+    vite.config.js          dev + preview proxy to :4000
     index.html
-    public/               manifest.webmanifest, sw.js, icons/
+    public/                 manifest.webmanifest, sw.js, icons/
+    scripts/gen-icons.mjs   dependency-free PNG icon generator
     src/
-      App.jsx             layout, tabs, top bar, auth state
+      main.jsx              React root + service worker registration
+      App.jsx               layout, tabs, top bar, auth state
       hooks/useLiveMatch.js  snapshot + catch-up + WebSocket + cache
-      components/         Scoreboard, BallFeed, PredictPanel, Leaderboard,
-                          ChatPanel, AskPanel, AuthModal, SummaryCards,
-                          PushToggle, Icons
-      score.js, format.js, api.js, styles.css
+      components/           Scoreboard, BallFeed, PredictPanel, Leaderboard,
+                            ChatPanel, AskPanel, AuthModal, SummaryCards,
+                            PushToggle, Icons
+      score.js, format.js, api.js (API_BASE + wsUrl), styles.css
 ```

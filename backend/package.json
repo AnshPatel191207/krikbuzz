@@ -1,12 +1,17 @@
 {
-  "name": "krikbuzz-server",
+  "name": "krikbuzz-backend",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "node --watch-path=src src/index.js",
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "test": "node --test --test-concurrency=1 test/unit.test.js test/contract.test.js",
+    "test:unit": "node --test test/unit.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

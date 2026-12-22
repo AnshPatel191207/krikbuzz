@@ -1,6 +1,34 @@
 const AUTH_KEY = 'krikbuzz.auth.v1';
 const CACHE_PREFIX = 'krikbuzz.cache.v1.';
 
+// Backend base URL. On Vercel set VITE_API_URL to the Render URL,
+// e.g. https://krikbuzz-backend.onrender.com. Empty = same origin (local dev proxy).
+export const API_BASE = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+
+export function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
+
+/** WebSocket URL for a match. Set VITE_WS_URL or derive it from VITE_API_URL. */
+export function wsUrl(matchId, since = 0) {
+  const query = `matchId=${encodeURIComponent(matchId)}&since=${since}`;
+  const customWs = (import.meta.env.VITE_WS_URL || '').trim().replace(/\/+$/, '');
+  if (customWs) {
+    return customWs.endsWith('/ws') ? `${customWs}?${query}` : `${customWs}/ws?${query}`;
+  }
+  if (API_BASE) {
+    try {
+      const u = new URL(API_BASE);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${u.origin}/ws?${query}`;
+    } catch {
+      /* fall through to same origin */
+    }
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${window.location.host}/ws?${query}`;
+}
+
 export class ApiError extends Error {
   constructor(message, status, code, data) {
     super(message);
@@ -34,7 +62,7 @@ export function saveAuth(auth) {
 export async function api(path, { method = 'GET', body, token, signal } = {}) {
   let res;
   try {
-    res = await fetch(path, {
+    res = await fetch(apiUrl(path), {
       method,
       signal,
       headers: {

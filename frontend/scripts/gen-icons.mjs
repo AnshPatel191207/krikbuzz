@@ -1,10 +1,11 @@
 // Generates the PWA icons with zero dependencies (raw PNG via zlib).
-// Run: node scripts/gen-icons.mjs
+// Run from frontend/: node scripts/gen-icons.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
 
-const OUT = path.resolve('client/public/icons');
+const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'public', 'icons');
 fs.mkdirSync(OUT, { recursive: true });
 
 const CRC_TABLE = (() => {

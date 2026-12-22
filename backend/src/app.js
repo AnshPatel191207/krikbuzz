@@ -1,8 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
-import { CLIENT_DIST } from './config.js';
 import { ObjectId } from './db.js';
 import { adminOnly, authOptional, authRequired, hashPassword, publicUser, signToken, verifyPassword } from './auth.js';
 import { DEMO_MATCH_ID } from './engine/cricket.js';
@@ -12,7 +9,24 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function createApp({ config, db, matchService, hub, bus, ai, push, llm }) {
   const app = express();
   app.disable('x-powered-by');
-  app.use(cors());
+
+  // The frontend runs on its own origin (Vercel, or Vite on :5173). Auth uses
+  // Bearer tokens (no cookies), so CORS just needs to allow the listed origins.
+  const allowedOrigins = String(config.clientOrigin || '*')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  app.use(
+    cors({
+      origin(origin, cb) {
+        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return cb(null, true);
+        return cb(null, false);
+      },
+      methods: ['GET', 'POST', 'OPTIONS'],
+      allowedHeaders: ['content-type', 'authorization'],
+      maxAge: 86400,
+    })
+  );
   app.use(express.json({ limit: '32kb' }));
 
   const users = db.collection('users');
@@ -23,7 +37,11 @@ export function createApp({ config, db, matchService, hub, bus, ai, push, llm })
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-  // ---------------- Health ----------------
+  // ---------------- Root + Health ----------------
+  app.get('/', (req, res) => {
+    res.json({ name: 'Krikbuzz Live API', status: 'ok', health: '/api/health', ws: '/ws', matches: '/api/matches' });
+  });
+
   app.get('/api/health', (req, res) => {
     res.json({
       status: 'ok',
@@ -284,26 +302,6 @@ export function createApp({ config, db, matchService, hub, bus, ai, push, llm })
   app.use('/api', (req, res) => {
     res.status(404).json({ error: 'Not found', code: 'NOT_FOUND' });
   });
-
-  // ---------------- Client (built React app) ----------------
-  const indexHtml = path.join(CLIENT_DIST, 'index.html');
-  if (fs.existsSync(CLIENT_DIST)) {
-    app.use(
-      express.static(CLIENT_DIST, {
-        index: false,
-        setHeaders(res, filePath) {
-          if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
-            res.setHeader('Cache-Control', 'no-cache');
-          }
-        },
-      })
-    );
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-      if (!fs.existsSync(indexHtml)) return next();
-      res.sendFile(indexHtml);
-    });
-  }
 
   // ---------------- Error handler ----------------
   app.use((err, req, res, _next) => {
