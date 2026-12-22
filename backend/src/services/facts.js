@@ -446,7 +446,7 @@ export async function askMatch({ question, facts, llm }) {
         console.warn('[ask] rejected ungrounded LLM answer; unknown numbers:', check.bad.join(', '));
       }
     } catch (err) {
-      console.warn('[ask] LLM fallback:', err.message);
+      if (!err?.silent) console.warn('[ask] LLM fallback:', err.message);
     }
   }
   return { answer: REFUSAL, source: 'refusal' };

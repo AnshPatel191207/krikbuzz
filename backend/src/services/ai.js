@@ -62,7 +62,7 @@ export function createAI({ llm }) {
       }
       return { text: cleaned, source: 'ai' };
     } catch (err) {
-      console.warn('[ai] commentary fallback:', err.message);
+      if (!err?.silent) console.warn('[ai] commentary fallback:', err.message);
       return null;
     } finally {
       commentaryPending -= 1;
@@ -109,7 +109,7 @@ export function createAI({ llm }) {
       cacheSet(key, result);
       return result;
     } catch (err) {
-      console.warn('[ai] moderation fallback:', err.message);
+      if (!err?.silent) console.warn('[ai] moderation fallback:', err.message);
       return { blocked: false, source: 'rules' };
     } finally {
       moderationPending -= 1;
@@ -139,12 +139,24 @@ export function createAI({ llm }) {
       }
       return cleaned;
     } catch (err) {
-      console.warn('[ai] summary fallback:', err.message);
+      if (!err?.silent) console.warn('[ai] summary fallback:', err.message);
       return null;
     }
   }
 
-  return { enabled, provider: enabled ? llm.provider : 'none', model: enabled ? llm.model : null, commentaryFor, moderate, enhanceSummary, templateCommentary };
+  return {
+    enabled,
+    get provider() {
+      return enabled ? llm.provider : 'none';
+    },
+    get model() {
+      return enabled ? llm.model : null;
+    },
+    commentaryFor,
+    moderate,
+    enhanceSummary,
+    templateCommentary,
+  };
 }
 
 export { oversText };

@@ -337,10 +337,12 @@ export function useLiveMatch(matchId, token) {
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
-    st.cleanup = () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
+    st.cleanup = [
+      () => {
+        window.removeEventListener('offline', onOffline);
+        window.removeEventListener('online', onOnline);
+      },
+    ];
 
     const boot = async () => {
       try {
@@ -385,7 +387,10 @@ export function useLiveMatch(matchId, token) {
       st.closed = true;
       clearTimeout(st.reconnectTimer);
       clearInterval(pollTimer);
-      st.cleanup.forEach((fn) => fn());
+      if (Array.isArray(st.cleanup)) {
+        st.cleanup.forEach((fn) => fn());
+        st.cleanup = [];
+      }
       if (wsRef.current) {
         try {
           wsRef.current.close();
