@@ -87,21 +87,34 @@ async function requestText(provider, messages, { timeoutMs, maxTokens, temperatu
       headers['http-referer'] = 'https://krikbuzz.local';
       headers['x-title'] = 'Krikbuzz Live';
     }
-    const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers,
-      body: JSON.stringify({
-        model: provider.model,
-        messages,
-        temperature,
-        max_tokens: maxTokens,
-        stream: false,
-      }),
-    });
-    if (!res.ok) throw new Error(`${provider.provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    const data = await res.json();
-    const text = (data.choices?.[0]?.message?.content || '').trim();
+    const isOpenRouter = provider.provider === 'openrouter';
+    const call = (tokenBudget) =>
+      fetch(`${provider.baseUrl}/chat/completions`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers,
+        body: JSON.stringify({
+          model: provider.model,
+          messages,
+          temperature,
+          max_tokens: tokenBudget,
+          stream: false,
+          // OpenRouter free routing can pick reasoning models that spend the
+          // whole token budget on hidden reasoning and return empty content.
+          ...(isOpenRouter ? { reasoning: { enabled: false } } : {}),
+        }),
+      });
+    const read = async (res) => {
+      if (!res.ok) throw new Error(`${provider.provider} HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const data = await res.json();
+      if (data.error) throw new Error(`${provider.provider}: ${data.error.message || 'request failed'}`);
+      return (data.choices?.[0]?.message?.content || '').trim();
+    };
+    let text = await read(await call(maxTokens));
+    if (!text && isOpenRouter) {
+      // Some routes ignore the reasoning flag; retry once with a larger budget.
+      text = await read(await call(Math.max(maxTokens * 8, 800)));
+    }
     if (!text) throw new Error(`${provider.provider} returned no text`);
     return text;
   } finally {

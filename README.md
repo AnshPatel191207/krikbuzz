@@ -88,14 +88,14 @@ The repo includes `render.yaml` at the root.
 - **Blueprint:** Render Dashboard → New → Blueprint → pick the GitHub repo. Render reads `render.yaml`: root dir `backend`, build `npm install`, start `npm start`, health check `/api/health`, env `HOST=0.0.0.0`, `NODE_ENV=production`. Fill in `MONGODB_URI`, `CLIENT_ORIGIN` and `ADMIN_PASSWORD` when prompted.
 - **Manual Web Service:** New → Web Service → repo → Root Directory `backend`, Build Command `npm install`, Start Command `npm start`, Health Check Path `/api/health`, runtime Node 20+.
 
-Required environment variables: `MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `CLIENT_ORIGIN` (your Vercel URL), `NODE_ENV=production`, `HOST=0.0.0.0`. Optional: `MONGODB_DB`, LLM keys, `REDIS_URL`. Render sets `PORT` itself.
+Required environment variables: `MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `CLIENT_ORIGIN` (your Vercel URL), `NODE_ENV=production`, `HOST=0.0.0.0`. Optional: `MONGODB_DB`, LLM keys (`LLM_PROVIDER`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`), `REDIS_URL`. Render sets `PORT` itself. `render.yaml` lists the optional LLM keys; you can leave them blank.
 
 WebSocket works at `wss://<your-service>.onrender.com/ws?matchId=demo&since=0`. Render's free plan sleeps after inactivity: the first request wakes it (about 30–60 s) and the match resumes from its saved state.
 
 ### 3. Frontend on Vercel
 
 1. Vercel Dashboard → Add New → Project → import the GitHub repo.
-2. Root Directory: `frontend`. Framework preset: Vite. `frontend/vercel.json` sets build `npm run build`, output `dist`, SPA rewrites and no-cache headers for `sw.js`.
+2. Root Directory: `frontend`. Framework preset: Vite. `frontend/vercel.json` sets build `npm run build`, output `dist` and no-cache headers for `sw.js` and `manifest.webmanifest`.
 3. Environment variable (Production and Preview): `VITE_API_URL=https://<your-service>.onrender.com` (no trailing slash).
 4. Deploy, then set `CLIENT_ORIGIN` on Render to the Vercel domain (comma-separated if you also want preview URLs, e.g. `https://krikbuzz.vercel.app`) and restart the backend.
 
@@ -121,12 +121,12 @@ GROQ_MODEL=llama-3.1-8b-instant
 GEMINI_API_KEY=...
 GEMINI_MODEL=gemini-3.8-flash
 
-# or OpenRouter
+# or OpenRouter (a specific model, or openrouter/free for free auto-routing)
 OPENROUTER_API_KEY=...
-OPENROUTER_MODEL=meta-llama/llama-3.1-8b-instruct
+OPENROUTER_MODEL=openrouter/free
 ```
 
-You can force one with `LLM_PROVIDER=groq|gemini|openrouter|openai-compatible`. `GET /api/health` shows the active provider.
+You can force one with `LLM_PROVIDER=groq|gemini|openrouter|openai-compatible`. Use `LLM_PROVIDER=openrouter` when your Gemini key has no quota left, so the server does not try Gemini first. `GET /api/health` shows the active provider. With `openrouter/free`, OpenRouter picks a free model for each request; the backend turns off model reasoning for those requests and retries once with a larger token limit if the reply comes back empty.
 
 Without a key the app stays fully functional with deterministic, grounded output:
 - commentary comes from a template built only from the ball data,
@@ -300,7 +300,7 @@ There is no browser test runner. The UI was checked by hand in a Chromium previe
 
 ## Known limits
 
-- LLM features use deterministic fallbacks unless a provider key is set; the live build here ran with `llm: none`.
+- LLM features use deterministic fallbacks unless a provider key is set.
 - The G1 Redis path and push notifications were not exercised live in this environment.
 - Voice Ask relies on the browser's Web Speech API; the button is hidden when it is not available.
 - Push notifications and service workers require `localhost` or HTTPS.

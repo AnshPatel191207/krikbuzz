@@ -30,3 +30,17 @@ services:
         value: "true"
       - key: SIM_INTERVAL_MS
         value: "2000"
+      # Optional: leave blank to use deterministic grounded output.
+      - key: LLM_PROVIDER
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_MODEL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      # Optional: Redis pub/sub for more than one instance (G1).
+      - key: REDIS_URL
+        sync: false
