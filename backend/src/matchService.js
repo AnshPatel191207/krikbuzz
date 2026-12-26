@@ -197,27 +197,63 @@ export function createMatchService({ db, config, bus, ai, push }) {
     return input;
   }
 
+  async function resyncMatch(m) {
+    const [latestMatch, lastBalls] = await Promise.all([
+      matches.findOne({ _id: m._id }),
+      balls.find({ matchId: m._id }).sort({ seq: -1 }).limit(1).toArray(),
+    ]);
+    if (latestMatch?.state) {
+      m.state = latestMatch.state;
+      m.round = latestMatch.round ?? latestMatch.state.round;
+      m.status = latestMatch.status ?? latestMatch.state.status;
+    }
+    const maxSeq = Math.max(latestMatch?.seq || 0, lastBalls[0]?.seq || 0, m.seq || 0);
+    m.seq = maxSeq;
+    m.state.seq = maxSeq;
+  }
+
   /** Apply and persist one delivery, then fan it out. Returns the ball. */
   function recordBall(id, input = {}, { random = false } = {}) {
     return withLock(async () => {
       const m = requireMatch(id);
-      if (m.state.status === 'completed') await startNewRound();
-      const state = m.state;
-      let outcome = input;
-      if (random || !input || Object.keys(input).length === 0) {
-        outcome = randomOutcome(state);
+      let ball;
+      let events;
+      let state;
+      let seq;
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (m.state.status === 'completed') await startNewRound();
+        state = structuredClone(m.state);
+        let outcome = input;
+        if (random || !input || Object.keys(input).length === 0) {
+          outcome = randomOutcome(state);
+        }
+        seq = (m.seq || 0) + 1;
+        const applied = applyBall(state, outcome, { seq, matchId: m._id });
+        ball = applied.ball;
+        events = applied.events;
+        // Include the current prediction window so clients stay in sync without extra calls.
+        ball.prediction = predictionWindow(state);
+
+        // Persist first, then broadcast immediately. Nothing slow runs before the fan-out.
+        try {
+          await balls.insertOne({ ...ball });
+          break;
+        } catch (err) {
+          if (err?.code === 11000 && attempt < 2) {
+            await resyncMatch(m);
+            continue;
+          }
+          throw err;
+        }
       }
-      const seq = (m.seq || 0) + 1;
-      const { ball, events } = applyBall(state, outcome, { seq, matchId: m._id });
-      // Include the current prediction window so clients stay in sync without extra calls.
-      ball.prediction = predictionWindow(state);
+
+      m.state = state;
       m.seq = seq;
       m.round = state.round;
       m.status = state.status;
       m.updatedAt = new Date();
 
-      // Persist first, then broadcast immediately. Nothing slow runs before the fan-out.
-      await balls.insertOne({ ...ball });
       await matches.updateOne(
         { _id: m._id },
         { $set: { state, seq, round: state.round, status: state.status, updatedAt: m.updatedAt } }
