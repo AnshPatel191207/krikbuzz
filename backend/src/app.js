@@ -12,14 +12,20 @@ export function createApp({ config, db, matchService, hub, bus, ai, push, llm })
 
   // The frontend runs on its own origin (Vercel, or Vite on :5173). Auth uses
   // Bearer tokens (no cookies), so CORS just needs to allow the listed origins.
+  const normalizeOrigin = (s) =>
+    String(s || '')
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/\/+$/, '');
   const allowedOrigins = String(config.clientOrigin || '*')
     .split(',')
-    .map((s) => s.trim())
+    .map(normalizeOrigin)
     .filter(Boolean);
   app.use(
     cors({
       origin(origin, cb) {
-        if (!origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin)) return cb(null, true);
+        if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes('*')) return cb(null, true);
+        if (allowedOrigins.includes(normalizeOrigin(origin))) return cb(null, true);
         return cb(null, false);
       },
       methods: ['GET', 'POST', 'OPTIONS'],
