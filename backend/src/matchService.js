@@ -235,19 +235,22 @@ export function createMatchService({ db, config, bus, ai, push }) {
       for (const ev of events) {
         if (ev.type === 'inningsEnded') {
           const innData = ev.innings === 1 ? state.previous : state.current;
-          createInningsSummary(m, ev, innData).catch((err) => console.error('[summary]', err.message));
+          createInningsSummary(m, ev, innData).catch((err) => {
+            if (/Client must be connected|closed/i.test(err?.message || '')) return;
+            console.error('[summary]', err.message);
+          });
         }
       }
       if (ball.wicket && push) {
         push.notifyWicket(ball).catch((err) => console.warn('[push]', err.message));
       }
       if (ai?.enabled) {
-        ai.commentaryFor(ball)
+        ai.commentaryFor(ball, 'en')
           .then(async (result) => {
             if (!result?.text) return;
             await balls.updateOne(
               { matchId: m._id, seq: ball.seq },
-              { $set: { commentary: result.text, commentarySource: 'ai' } }
+              { $set: { commentary: result.text, 'commentaryByLang.en': result.text, commentarySource: 'ai' } }
             );
             await bus.publish(m._id, {
               type: 'commentary',
@@ -255,11 +258,15 @@ export function createMatchService({ db, config, bus, ai, push }) {
               seq: ball.seq,
               round: ball.round,
               innings: ball.innings,
+              lang: 'en',
               text: result.text,
               source: 'ai',
             });
           })
-          .catch((err) => console.warn('[ai] commentary update:', err.message));
+          .catch((err) => {
+            if (/Client must be connected|closed/i.test(err?.message || '')) return;
+            console.warn('[ai] commentary update:', err.message);
+          });
       }
 
       return ball;
@@ -564,7 +571,7 @@ export function createMatchService({ db, config, bus, ai, push }) {
 
   // ---------- Ask the match ----------
 
-  async function ask(matchId, question, llm) {
+  async function ask(matchId, question, llm, lang = 'en') {
     const m = requireMatch(matchId);
     const state = m.state;
     const recent = await balls.find({ matchId, round: state.round }).sort({ seq: -1 }).limit(10).toArray();
@@ -577,7 +584,7 @@ export function createMatchService({ db, config, bus, ai, push }) {
       matchName: m.name,
     });
     const { askMatch } = await import('./services/facts.js');
-    return askMatch({ question, facts, llm });
+    return askMatch({ question, facts, llm, lang });
   }
 
   function getMatchDoc() {

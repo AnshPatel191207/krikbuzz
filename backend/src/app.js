@@ -256,10 +256,12 @@ export function createApp({ config, db, matchService, hub, bus, ai, push, llm })
     authOpt,
     wrap(async (req, res) => {
       const question = String(req.body?.question ?? '').trim();
+      const rawLang = String(req.body?.lang ?? 'en').toLowerCase();
+      const lang = rawLang === 'hinglish' || rawLang === 'hi' ? rawLang : 'en';
       if (!question) return res.status(400).json({ error: 'question is required', code: 'BAD_REQUEST' });
       if (question.length > 400) return res.status(400).json({ error: 'Question must be 400 characters or fewer', code: 'TOO_LONG' });
-      const result = await matchService.ask(req.params.id, question, llm);
-      res.json({ answer: result.answer, source: result.source });
+      const result = await matchService.ask(req.params.id, question, llm, lang);
+      res.json({ answer: result.answer, source: result.source, lang: result.lang || lang });
     })
   );
 
@@ -310,6 +312,12 @@ export function createApp({ config, db, matchService, hub, bus, ai, push, llm })
     }
     if (err?.status) {
       return res.status(err.status).json({ error: err.message, code: err.code || 'ERROR' });
+    }
+    if (/MongoNetworkError|MongoServerSelectionError|MongoPoolClearedError|Topology is closed|Client must be connected|ECONNRESET|ETIMEDOUT/i.test(`${err?.name || ''} ${err?.message || ''}`)) {
+      return res.status(503).json({
+        error: 'Database is temporarily unavailable. Please try again in a moment.',
+        code: 'DB_UNAVAILABLE',
+      });
     }
     console.error('[api] unhandled error', err);
     return res.status(500).json({ error: 'Something went wrong on the server', code: 'INTERNAL' });
