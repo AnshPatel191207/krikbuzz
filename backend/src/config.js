@@ -41,17 +41,11 @@ export function loadConfig(env = process.env) {
     redisUrl: env.REDIS_URL || '',
     chatRateLimit: { max: 5, windowMs: 10_000 },
     llm: {
-      provider: (env.LLM_PROVIDER || '').toLowerCase(),
-      groq: { apiKey: env.GROQ_API_KEY || '', model: env.GROQ_MODEL || 'llama-3.1-8b-instant' },
-      gemini: { apiKey: env.GEMINI_API_KEY || '', model: env.GEMINI_MODEL || 'gemini-3.8-flash' },
-      openrouter: {
-        apiKey: env.OPENROUTER_API_KEY || '',
-        model: env.OPENROUTER_MODEL || 'meta-llama/llama-3.1-8b-instruct',
-      },
-      generic: {
-        baseUrl: env.LLM_BASE_URL || '',
-        apiKey: env.LLM_API_KEY || '',
-        model: env.LLM_MODEL || '',
+      provider: (env.LLM_PROVIDER || 'freeai').toLowerCase(),
+      freeai: {
+        baseUrl: (env.FREEAI_BASE_URL || 'https://www.freeai.com/api/v1').replace(/\/+$/, ''),
+        apiKey: env.FREEAI_API_KEY || '',
+        model: env.FREEAI_MODEL || 'auto/chat:free',
       },
     },
   };
