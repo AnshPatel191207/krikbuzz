@@ -526,3 +526,21 @@ test('predictions open again for the second innings and a new round keeps seq in
   assert.equal(snap2.body.match.state.innings, 1);
   assert.equal(snap2.body.match.prediction.open, true);
 });
+
+test('push notification endpoints enforce auth and expose key status', async () => {
+  const keyRes = await api.get('/api/push/key', { token: null });
+  assert.equal(keyRes.status, 200);
+  assert.equal(typeof keyRes.body.enabled, 'boolean');
+  assert.equal(typeof keyRes.body.key, 'string');
+
+  const unauthSub = await api.post('/api/push/subscribe', {}, { token: null });
+  assert.equal(unauthSub.status, 401);
+
+  const unauthUnsub = await api.post('/api/push/unsubscribe', { endpoint: 'https://example.com' }, { token: null });
+  assert.equal(unauthUnsub.status, 401);
+
+  const fan = await signup(api, 'Push Fan', uniqueEmail('push'));
+  const unsub = await api.post('/api/push/unsubscribe', { endpoint: 'https://example.com/none' }, { token: fan.token });
+  assert.equal(unsub.status, 200);
+  assert.equal(unsub.body.ok, true);
+});
