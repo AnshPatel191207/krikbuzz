@@ -21,11 +21,17 @@ export function createAI({ llm }) {
     moderationCache.set(key, value);
   }
 
-  async function commentaryFor(ball) {
+  async function commentaryFor(ball, lang = 'en') {
     if (!enabled) return null;
     if (commentaryPending >= 12) return null; // never let a backlog build up
     commentaryPending += 1;
     try {
+      const langInstruction =
+        lang === 'hinglish'
+          ? 'Write in lively Indian cricket commentary style in Hinglish (Hindi words written in Roman/English letters mixed with cricket English).'
+          : lang === 'hi'
+            ? 'Write in natural, lively Hindi (Devanagari script) cricket commentary style.'
+            : 'Write in crisp English cricket radio commentary style.';
       const facts = {
         batter: ball.batter,
         nonStriker: ball.nonStriker,
@@ -47,20 +53,20 @@ export function createAI({ llm }) {
           {
             role: 'system',
             content:
-              'You are a live cricket radio commentator. Write ONE short line (maximum 18 words) describing ONLY this delivery, using only the facts in the JSON. Do not invent any statistic, name, score, or event that is not in the JSON. Use the batter and bowler names given. No hashtags, no emojis, no quotation marks. Reply with the line only.',
+              `You are a live cricket radio commentator. ${langInstruction} Write ONE short line (maximum 18 words) describing ONLY this delivery, using only the facts in the JSON. Do not invent any statistic, name, score, or event that is not in the JSON. Use the batter and bowler names given. No hashtags, no emojis, no quotation marks. Reply with the line only.`,
           },
           { role: 'user', content: JSON.stringify(facts) },
         ],
-        { timeoutMs: 4500, maxTokens: 60, temperature: 0.7 }
+        { timeoutMs: 4500, maxTokens: 70, temperature: 0.7 }
       );
       const cleaned = text.replace(/^["'\s]+|["'\s]+$/g, '').replace(/\s+/g, ' ').trim();
-      if (!cleaned || cleaned.length > 200) return null;
+      if (!cleaned || cleaned.length > 220) return null;
       const check = verifyGrounded(cleaned, facts, '');
       if (!check.ok) {
         console.warn('[ai] rejected commentary with unknown numbers:', check.bad.join(', '));
         return null;
       }
-      return { text: cleaned, source: 'ai' };
+      return { text: cleaned, source: 'ai', lang };
     } catch (err) {
       if (!err?.silent) console.warn('[ai] commentary fallback:', err.message);
       return null;

@@ -422,34 +422,87 @@ export function verifyGrounded(text, facts, question = '') {
   return { ok: bad.length === 0, bad };
 }
 
-export async function askMatch({ question, facts, llm }) {
+const REFUSALS = {
+  en: REFUSAL,
+  hinglish:
+    'Main sirf stored match data se jawab de sakta hoon, aur yeh jaankari data mein nahi hai. Score, top scorer, wicket-taker, run rate, last over ya leaderboard ke baare mein poochhiye.',
+  hi:
+    'मैं केवल संग्रहीत मैच डेटा से ही उत्तर दे सकता हूँ, और यह जानकारी डेटा में उपलब्ध नहीं है। स्कोर, टॉप स्कोरर, टॉप विकेट-टेकर, रन रेट, पिछला ओवर या लीडरबोर्ड के बारे में पूछें।',
+};
+
+function localizeDataAnswer(enAnswer, question, facts, lang) {
+  if (!lang || lang === 'en') return enAnswer;
+  const q = String(question || '').toLowerCase();
+  const cur = facts.currentInnings;
+  const top = facts.topScorers[0];
+  const topB = facts.topWicketTakers[0];
+
+  if (/top ?scorer|most runs|highest run|orange cap|top batter|किसने सबसे|सबसे ज्यादा रन|top run/.test(q) && top && top.runs > 0) {
+    return lang === 'hinglish'
+      ? `${top.name} (${top.teamName}) abhi top scorer hain: ${top.runs} run (${top.balls} balls), ${top.fours} chauke aur ${top.sixes} chhakke.`
+      : `${top.name} (${top.teamName}) अभी टॉप स्कोरर हैं: ${top.runs} रन (${top.balls} गेंदें), ${top.fours} चौके और ${top.sixes} छक्के।`;
+  }
+  if (/top.*wicket|most wickets|purple cap|विकेट/.test(q) && topB && topB.wickets > 0) {
+    return lang === 'hinglish'
+      ? `${topB.name} (${topB.teamName}) sabse aage hain bowling mein: ${topB.wickets} wicket, ${topB.runs} run (${topB.overs} overs).`
+      : `${topB.name} (${topB.teamName}) गेंदबाज़ी में सबसे आगे हैं: ${topB.wickets} विकेट, ${topB.runs} रन (${topB.overs} ओवर)।`;
+  }
+  if (/run rate|runrate|\brr\b|रन रेट/.test(q)) {
+    return lang === 'hinglish'
+      ? `${cur.teamName} ka run rate abhi ${cur.runRate} runs per over hai (${cur.runs} run, ${cur.legalBalls} legal balls).`
+      : `${cur.teamName} का रन रेट अभी ${cur.runRate} रन प्रति ओवर है (${cur.runs} रन, ${cur.legalBalls} वैध गेंदें)।`;
+  }
+  if (/score|scorecard|स्कोर/.test(q)) {
+    return lang === 'hinglish'
+      ? `Abhi ka score: ${cur.teamName} ${cur.runs}/${cur.wickets} (${cur.overs} overs, RR ${cur.runRate}).`
+      : `अभी का स्कोर: ${cur.teamName} ${cur.runs}/${cur.wickets} (${cur.overs} ओवर, रन रेट ${cur.runRate})।`;
+  }
+  return enAnswer;
+}
+
+const OFF_TOPIC_Q = /\b(who (built|made|created|trained|developed) you|what model|your name|who are you|nemotron|nvidia|openai|chatgpt|claude|gemini|weather|president|prime minister|capital of|recipe|joke|poem)\b/i;
+const LEAKED_IDENTITY_A = /\b(nemotron|nvidia|openai|anthropic|gemini|groq|language model|large language model|ai model|created by .*researchers|trained by)\b/i;
+
+export async function askMatch({ question, facts, llm, lang = 'en' }) {
+  const safeLang = lang === 'hinglish' || lang === 'hi' ? lang : 'en';
   const direct = answerFromData(question, facts);
-  if (direct) return { answer: direct, source: 'data' };
+  if (direct) return { answer: localizeDataAnswer(direct, question, facts, safeLang), source: 'data', lang: safeLang };
+
+  // Never let off-topic / AI-identity questions bypass grounding.
+  if (OFF_TOPIC_Q.test(String(question || ''))) {
+    return { answer: REFUSALS[safeLang] || REFUSAL, source: 'refusal', lang: safeLang };
+  }
 
   if (llm?.enabled) {
+    const langRule =
+      safeLang === 'hinglish'
+        ? 'Reply in Hinglish (Hindi words in Roman script mixed with English cricket terms).'
+        : safeLang === 'hi'
+          ? 'Reply in Hindi (Devanagari script).'
+          : 'Reply in English.';
     try {
       const text = await llm.chat(
         [
           {
             role: 'system',
             content:
-              'You are Krikbuzz\'s cricket data assistant. Answer ONLY from the JSON facts given by the user. Never invent numbers, player names, stats or events. Do not do arithmetic: use the numbers already present in the facts. If the facts do not contain the answer, reply with exactly NOT_IN_DATA. Keep the answer to one or two short sentences.',
+              `You are Krikbuzz's cricket data assistant. ${langRule} Answer ONLY from the JSON facts given by the user. Never invent numbers, player names, stats or events. Never reveal or discuss your model name, creator, or anything outside this cricket match. Do not do arithmetic: use the numbers already present in the facts. If the facts do not contain the answer, reply with exactly NOT_IN_DATA. Keep the answer to one or two short sentences.`,
           },
           { role: 'user', content: `Facts: ${JSON.stringify(facts)}\nQuestion: ${question}` },
         ],
-        { timeoutMs: 9000, maxTokens: 140, temperature: 0.1 }
+        { timeoutMs: 9000, maxTokens: 160, temperature: 0.1 }
       );
       const cleaned = text.replace(/^["'\s]+|["'\s]+$/g, '');
-      if (cleaned && !/^NOT_IN_DATA\b/i.test(cleaned)) {
+      if (cleaned && !/^NOT_IN_DATA\b/i.test(cleaned) && !LEAKED_IDENTITY_A.test(cleaned)) {
         const check = verifyGrounded(cleaned, facts, question);
-        if (check.ok) return { answer: cleaned, source: 'llm' };
+        if (check.ok) return { answer: cleaned, source: 'llm', lang: safeLang };
         console.warn('[ask] rejected ungrounded LLM answer; unknown numbers:', check.bad.join(', '));
       }
     } catch (err) {
       if (!err?.silent) console.warn('[ask] LLM fallback:', err.message);
     }
   }
-  return { answer: REFUSAL, source: 'refusal' };
+  return { answer: REFUSALS[safeLang] || REFUSAL, source: 'refusal', lang: safeLang };
 }
 
 export { REFUSAL };
