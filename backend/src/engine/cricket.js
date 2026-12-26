@@ -455,13 +455,128 @@ export function applyBall(state, input = {}, meta = {}) {
   if (!meta.commentary) {
     ball.commentary = templateCommentary({ ...ball, score: ball.score });
   }
+  ball.commentaryByLang = {
+    en: ball.commentary,
+    hinglish: templateCommentaryLocalized({ ...ball, score: ball.score }, 'hinglish'),
+    hi: templateCommentaryLocalized({ ...ball, score: ball.score }, 'hi'),
+  };
+  ball.winProb = computeWinProbability(state);
   return { ball, events };
+}
+
+/**
+ * Deterministic win-probability estimate for the batting team (0–100%).
+ * Based ONLY on runs, wickets in hand, legal balls left, and (in chase) target.
+ * Zero LLM involvement — impossible to hallucinate.
+ */
+export function computeWinProbability(state) {
+  if (!state?.current) return { battingPct: 50, bowlingPct: 50, battingTeam: 'MUM', bowlingTeam: 'KOL' };
+  const inn = state.current;
+  if (state.status === 'completed' && state.result) {
+    const winTeam = state.result.winner;
+    if (!winTeam) {
+      return { battingPct: 50, bowlingPct: 50, battingTeam: inn.team, bowlingTeam: inn.bowlingTeam };
+    }
+    const battingWon = winTeam === inn.team;
+    return {
+      battingPct: battingWon ? 100 : 0,
+      bowlingPct: battingWon ? 0 : 100,
+      battingTeam: inn.team,
+      bowlingTeam: inn.bowlingTeam,
+    };
+  }
+
+  const totalBalls = OVERS_PER_INNINGS * 6;
+  const ballsLeft = Math.max(0, totalBalls - inn.legalBalls);
+  const wicketsLeft = Math.max(0, MAX_WICKETS - inn.wickets);
+  const clamp = (v) => Math.max(2, Math.min(98, Math.round(v)));
+
+  if (state.innings === 2 && state.target != null) {
+    const needed = Math.max(0, state.target - inn.runs);
+    if (needed === 0) {
+      return { battingPct: 100, bowlingPct: 0, battingTeam: inn.team, bowlingTeam: inn.bowlingTeam };
+    }
+    if (ballsLeft === 0 || wicketsLeft === 0) {
+      return { battingPct: 0, bowlingPct: 100, battingTeam: inn.team, bowlingTeam: inn.bowlingTeam };
+    }
+    const rrr = (needed / ballsLeft) * 6;
+    const wicketFactor = (wicketsLeft - 5) * 0.28;
+    const rateFactor = (8.5 - rrr) * 0.42;
+    const progressFactor = needed <= 12 && wicketsLeft >= 3 ? 0.65 : 0;
+    const z = rateFactor + wicketFactor + progressFactor;
+    const prob = (1 / (1 + Math.exp(-z))) * 100;
+    const battingPct = clamp(prob);
+    return { battingPct, bowlingPct: 100 - battingPct, battingTeam: inn.team, bowlingTeam: inn.bowlingTeam };
+  }
+
+  // First innings: compare projected par score (~160) against current pace + wickets in hand.
+  const parRate = 8.0;
+  const currentRate = inn.legalBalls >= 6 ? inn.runs / (inn.legalBalls / 6) : parRate;
+  const projected = inn.runs + (ballsLeft / 6) * (0.55 * currentRate + 0.45 * parRate) * (0.65 + 0.035 * wicketsLeft);
+  const z = (projected - 160) / 28 + (wicketsLeft - 7) * 0.12;
+  const battingPct = clamp((1 / (1 + Math.exp(-z))) * 100);
+  return { battingPct, bowlingPct: 100 - battingPct, battingTeam: inn.team, bowlingTeam: inn.bowlingTeam };
 }
 
 function swapStrike(inn) {
   const t = inn.striker;
   inn.striker = inn.nonStriker;
   inn.nonStriker = t;
+}
+
+/** Localized deterministic one-line commentary grounded strictly in ball data. */
+export function templateCommentaryLocalized(b, lang = 'en') {
+  if (lang === 'en') return templateCommentary(b);
+  const s = b.score || {};
+  const scoreBit =
+    s.battingTeam && s.runs != null
+      ? ` ${s.battingTeam} ${s.runs}/${s.wickets}${s.overs ? ` (${s.overs})` : ''}.`
+      : '';
+  const runs = b.batRuns ?? b.runs ?? 0;
+  const ex = b.extras;
+
+  if (lang === 'hinglish') {
+    if (b.wicket) {
+      const how = b.wicket.type === 'run out' ? 'run out' : b.wicket.type;
+      return `WICKET! ${b.bowler} ne ${b.wicket.batter} ko out kiya (${how})!${scoreBit}`;
+    }
+    if (ex) {
+      if (ex.type === 'wide') return `Wide ball ${b.bowler} se, ${ex.runs} extra run.${scoreBit}`;
+      if (ex.type === 'noball') {
+        return b.batRuns
+          ? `No-ball! ${b.bowler} ne line cross ki, ${b.batter} ne ${b.batRuns} run liye.${scoreBit}`
+          : `No-ball! ${b.bowler} ka overstep, free hit ki tension.${scoreBit}`;
+      }
+      return `${ex.runs} ${ex.type === 'bye' ? 'bye' : 'leg bye'} ${b.bowler} ke over mein.${scoreBit}`;
+    }
+    if (runs === 0) return `Dot ball! ${b.bowler} ne ${b.batter} ko baandh kar rakha hai.${scoreBit}`;
+    if (runs === 4) return `CHAUKA! ${b.batter} ne ${b.bowler} par zabardast gap dhoondha!${scoreBit}`;
+    if (runs === 6) return `CHHAKKA! ${b.batter} ne ${b.bowler} ko seedha stands mein bheja!${scoreBit}`;
+    if (runs === 1) return `${b.batter} ne aaraam se single liya ${b.bowler} par.${scoreBit}`;
+    if (runs === 2) return `${b.batter} aur saathi ne tez 2 run bhaage ${b.bowler} par.${scoreBit}`;
+    return `${b.batter} ne ${runs} run jode ${b.bowler} ke against.${scoreBit}`;
+  }
+
+  // Hindi (Devanagari)
+  if (b.wicket) {
+    const how = b.wicket.type === 'run out' ? 'रन आउट' : b.wicket.type;
+    return `विकेट! ${b.bowler} ने ${b.wicket.batter} को आउट किया (${how})।${scoreBit}`;
+  }
+  if (ex) {
+    if (ex.type === 'wide') return `${b.bowler} की वाइड गेंद, ${ex.runs} अतिरिक्त रन।${scoreBit}`;
+    if (ex.type === 'noball') {
+      return b.batRuns
+        ? `नो-बॉल! ${b.bowler} ने लाइन पार की, ${b.batter} ने ${b.batRuns} रन लिए।${scoreBit}`
+        : `नो-बॉल! ${b.bowler} ने ओवरस्टेप किया।${scoreBit}`;
+    }
+    return `${b.bowler} के ओवर में ${ex.runs} ${ex.type === 'bye' ? 'बाई' : 'लेग बाई'} रन।${scoreBit}`;
+  }
+  if (runs === 0) return `डॉट बॉल। ${b.bowler} ने ${b.batter} को शांत रखा।${scoreBit}`;
+  if (runs === 4) return `चौका! ${b.batter} ने ${b.bowler} पर शानदार शॉट लगाया।${scoreBit}`;
+  if (runs === 6) return `छक्का! ${b.batter} ने ${b.bowler} की गेंद को सीधे स्टैंड में भेजा।${scoreBit}`;
+  if (runs === 1) return `${b.batter} ने ${b.bowler} पर एक रन लिया।${scoreBit}`;
+  if (runs === 2) return `${b.batter} ने ${b.bowler} पर दो रन पूरे किए।${scoreBit}`;
+  return `${b.batter} ने ${b.bowler} से ${runs} रन बटोरे।${scoreBit}`;
 }
 
 /** Deterministic, grounded one-line commentary built only from the ball data. */
