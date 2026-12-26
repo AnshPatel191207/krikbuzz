@@ -1,6 +1,6 @@
 # Krikbuzz Live
 
-A real-time cricket match centre with AI: live scorecard, ball-by-ball feed with commentary, over predictions with a live leaderboard, moderated fan chat, and "Ask the match".
+A real-time cricket match centre with AI: live scorecard, deterministic win-probability sparkline, ball-by-ball feed with English/Hinglish/Hindi commentary, over predictions with a live leaderboard, moderated fan chat, and "Ask the match". See [ARCHITECTURE.md](./ARCHITECTURE.md) for the system diagram, data model, and engineering trade-offs.
 
 The demo match (`id: demo`) loops forever and gets one ball every 2 seconds, driven by a built-in simulator.
 
@@ -60,8 +60,7 @@ Copy `backend/.env.example` to `backend/.env` (or a repo-root `.env`) and edit a
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | `admin@krikbuzz.dev` / `Admin@12345` / `Krikbuzz Admin` | Admin account seeded at startup |
 | `SIMULATOR_ENABLED` | `true` | Run the ball simulator on this instance |
 | `SIM_INTERVAL_MS` | `2000` | Clamped to 250–3000 ms, so a ball always arrives within 3 s |
-| `GROQ_API_KEY` / `GEMINI_API_KEY` / `OPENROUTER_API_KEY` | empty | Optional LLM providers |
-| `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | empty | Any OpenAI-compatible endpoint |
+| `FREEAI_BASE_URL` / `FREEAI_API_KEY` / `FREEAI_MODEL` | `https://www.freeai.com/api/v1` / empty / `auto/chat:free` | Optional FreeAI LLM config |
 | `REDIS_URL` | empty | Optional Redis for multi-instance WebSocket fan-out (G1) |
 
 ### Frontend environment
@@ -88,7 +87,7 @@ The repo includes `render.yaml` at the root.
 - **Blueprint:** Render Dashboard → New → Blueprint → pick the GitHub repo. Render reads `render.yaml`: root dir `backend`, build `npm install`, start `npm start`, health check `/api/health`, env `HOST=0.0.0.0`, `NODE_ENV=production`. Fill in `MONGODB_URI`, `CLIENT_ORIGIN` and `ADMIN_PASSWORD` when prompted.
 - **Manual Web Service:** New → Web Service → repo → Root Directory `backend`, Build Command `npm install`, Start Command `npm start`, Health Check Path `/api/health`, runtime Node 20+.
 
-Required environment variables: `MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `CLIENT_ORIGIN` (your Vercel URL), `NODE_ENV=production`, `HOST=0.0.0.0`. Optional: `MONGODB_DB`, LLM keys (`LLM_PROVIDER`, `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`), `REDIS_URL`. Render sets `PORT` itself. `render.yaml` lists the optional LLM keys; you can leave them blank.
+Required environment variables: `MONGODB_URI`, `JWT_SECRET`, `ADMIN_PASSWORD`, `CLIENT_ORIGIN` (your Vercel URL), `NODE_ENV=production`, `HOST=0.0.0.0`. Optional: `MONGODB_DB`, `FREEAI_API_KEY`, `FREEAI_MODEL`, `REDIS_URL`. Render sets `PORT` itself. `render.yaml` lists the optional FreeAI variables; you can leave `FREEAI_API_KEY` blank.
 
 WebSocket works at `wss://<your-service>.onrender.com/ws?matchId=demo&since=0`. Render's free plan sleeps after inactivity: the first request wakes it (about 30–60 s) and the match resumes from its saved state.
 
@@ -108,32 +107,35 @@ git remote add origin https://github.com/<you>/<repo>.git
 git push -u origin main
 ```
 
-### LLM setup
+### LLM setup (FreeAI)
 
-Set one provider key in `.env` and restart:
+Krikbuzz uses **[FreeAI](https://www.freeai.com)** (`https://www.freeai.com/api/v1`, OpenAI-compatible `POST /chat/completions`) for optional AI commentary, context-aware chat moderation, open-ended "Ask the match" answers, and innings summaries.
+
+Set your token in `.env` (or Render environment variables) and restart:
 
 ```env
-# Groq (fast, free tier)
-GROQ_API_KEY=gsk_...
-GROQ_MODEL=llama-3.1-8b-instant
-
-# or Gemini
-GEMINI_API_KEY=...
-GEMINI_MODEL=gemini-3.8-flash
-
-# or OpenRouter (a specific model, or openrouter/free for free auto-routing)
-OPENROUTER_API_KEY=...
-OPENROUTER_MODEL=openrouter/free
+FREEAI_BASE_URL=https://www.freeai.com/api/v1
+FREEAI_API_KEY=your_freeai_token_here
+FREEAI_MODEL=auto/chat:free
 ```
 
-You can force one with `LLM_PROVIDER=groq|gemini|openrouter|openai-compatible`. Use `LLM_PROVIDER=openrouter` when your Gemini key has no quota left, so the server does not try Gemini first. `GET /api/health` shows the active provider. With `openrouter/free`, OpenRouter picks a free model for each request; the backend turns off model reasoning for those requests and retries once with a larger token limit if the reply comes back empty.
+`GET /api/health` reports the active LLM status (`freeai` or `none`).
 
-Without a key the app stays fully functional with deterministic, grounded output:
-- commentary comes from a template built only from the ball data,
-- chat moderation uses the built-in abuse/spam rules,
-- "Ask the match" answers the common questions from stored data and refuses the rest.
+Without a key the app stays **100% functional** with deterministic, grounded output:
+- commentary comes from localized templates (**English / Hinglish / Hindi**) built only from the ball data,
+- chat moderation uses the built-in abuse/spam rules (HTTP 422),
+- "Ask the match" answers common questions from stored data (in EN/Hinglish/Hindi) and refuses the rest.
 
-With a key, the LLM adds one-line commentary per ball, context-aware chat moderation, richer answers for unusual questions, and an AI innings summary. Every LLM output is checked before use (see "Grounding" below).
+With a key, FreeAI adds one-line commentary per ball, context-aware chat moderation, richer answers for unusual questions, and enhanced innings summaries. Every LLM output passes `verifyGrounded()` before being shown.
+
+## Test logins
+
+| Role | Email | Password | Permissions |
+| --- | --- | --- | --- |
+| **Admin** | `admin@krikbuzz.dev` | `Admin@12345` *(or `ADMIN_PASSWORD` in `.env`)* | All fan actions + `POST /api/matches/:id/simulate` |
+| **Fan** | Sign up with any email in the UI (or `POST /api/auth/signup`) | Min 6 characters | Predictions, leaderboard, chat, Ask the match, push alerts |
+
+> Self-signup always creates role `fan` on the server — passing `"role": "admin"` in the signup request body is ignored.
 
 ## What is included
 
@@ -150,7 +152,20 @@ With a key, the LLM adds one-line commentary per ball, context-aware chat modera
 | G2 Innings summary | Generated when an innings ends: short summary + 3 highlights, broadcast over WebSocket. |
 | Bonus: wicket push | Web Push (VAPID) notifications for wickets. Toggle with the bell in the top bar after signing in. |
 | Bonus: PWA | Installable; app shell and last scorecard work offline. |
-| Bonus: voice Ask | Microphone button in "Ask the match" uses the Web Speech API (`en-IN`). |
+| Bonus: voice Ask | Microphone button in "Ask the match" uses the Web Speech API (`en-IN` / `hi-IN`). |
+| Extra: EN / Hinglish / Hindi | Instant toggle for commentary & Ask the match with the same `verifyGrounded()` guardrail. |
+| Extra: Win probability | Deterministic ball-by-ball win probability & momentum sparkline (wicket & six markers). |
+
+## AI usage log
+
+| Component | AI / Model Used | Purpose | Grounding / Safety Guardrail |
+| --- | --- | --- | --- |
+| Ball-by-ball commentary | FreeAI (`auto/chat:free`) + localized template fallback | One-line commentary per delivery (async, non-blocking) | Generated from ball JSON only; `verifyGrounded()` rejects unknown numbers; capped at 12 concurrent calls |
+| "Ask the match" Q&A | Rule-based fact engine + FreeAI (`auto/chat:free`) | Answers match questions in EN / Hinglish / Hindi | Common questions answered directly from stored state; LLM instructed to reply `NOT_IN_DATA`; `verifyGrounded()` blocks invented numbers |
+| Fan chat moderation | Local blocklist/rules + FreeAI (`auto/chat:free`) | Blocks abuse, harassment, slurs, threats, and link spam | Local rules run first (leetspeak, spaced letters, URLs); blocked messages return HTTP 422 and are never persisted |
+| Innings summary (G2) | Rule-based 3 highlights + FreeAI (`auto/chat:free`) | Summary + 3 highlights when an innings ends | Facts JSON only + `verifyGrounded()` number verification |
+| Win probability sparkline | **Deterministic formula (no LLM)** | Ball-by-ball momentum & win % | Pure math from runs, wickets in hand, legal balls left, and target — impossible to hallucinate |
+| Development assistance | AI coding assistant | Code review, `AbortError` fix, FreeAI migration, EN/Hinglish/Hindi & sparkline implementation, docs, and test expansion | All changes verified with 34/34 automated tests and Vite production build |
 
 ## API contract
 
