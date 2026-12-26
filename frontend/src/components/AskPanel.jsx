@@ -2,27 +2,54 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { IconMic, IconSend, IconSpark } from './Icons.jsx';
 
-const SUGGESTIONS = [
-  'Who is the top scorer?',
-  'What is the run rate?',
-  'Who is winning?',
-  'How many runs in the last over?',
-  'Who is the top wicket-taker?',
-];
+const SUGGESTIONS_BY_LANG = {
+  en: [
+    'Who is the top scorer?',
+    'What is the run rate?',
+    'Who is winning?',
+    'How many runs in the last over?',
+    'Who is the top wicket-taker?',
+  ],
+  hinglish: [
+    'Top scorer kaun hai?',
+    'Run rate kya hai?',
+    'Abhi ka score?',
+    'Top wicket-taker kaun hai?',
+  ],
+  hi: [
+    'टॉप स्कोरर कौन है?',
+    'रन रेट क्या है?',
+    'अभी का स्कोर?',
+    'टॉप विकेट-टेकर कौन है?',
+  ],
+};
 
-function sourceLabel(source) {
+function sourceLabel(source, lang) {
+  if (lang === 'hinglish') {
+    if (source === 'data') return 'Stored match data se';
+    if (source === 'llm') return 'AI, match data grounded';
+    return 'Data mein nahi mila';
+  }
+  if (lang === 'hi') {
+    if (source === 'data') return 'संग्रहीत मैच डेटा से';
+    if (source === 'llm') return 'AI, डेटा आधारित';
+    return 'डेटा में उपलब्ध नहीं';
+  }
   if (source === 'data') return 'From stored match data';
   if (source === 'llm') return 'AI, grounded in match data';
   return 'Not in the stored data';
 }
 
-export function AskPanel({ matchId, onToast }) {
+export function AskPanel({ matchId, onToast, lang = 'en' }) {
   const [question, setQuestion] = useState('');
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef(null);
+  const busyRef = useRef(false);
+  const voiceTranscriptRef = useRef('');
+  const voiceSubmittedRef = useRef(false);
   const inputRef = useRef(null);
 
   const voiceSupported =
@@ -41,16 +68,18 @@ export function AskPanel({ matchId, onToast }) {
 
   async function ask(raw) {
     const q = String(raw ?? question).trim();
-    if (!q || loading) return;
+    if (!q || busyRef.current) return;
+    busyRef.current = true;
     setLoading(true);
     setError('');
     try {
-      const res = await api(`/api/matches/${matchId}/ask`, { method: 'POST', body: { question: q } });
-      setHistory((prev) => [{ id: `${Date.now()}-${prev.length}`, q, a: res.answer, source: res.source }, ...prev].slice(0, 5));
+      const res = await api(`/api/matches/${matchId}/ask`, { method: 'POST', body: { question: q, lang } });
+      setHistory((prev) => [{ id: `${Date.now()}-${prev.length}`, q, a: res.answer, source: res.source, lang: res.lang || lang }, ...prev].slice(0, 5));
       setQuestion('');
     } catch (err) {
       setError(err.message || 'Could not get an answer. Try again.');
     } finally {
+      busyRef.current = false;
       setLoading(false);
     }
   }
@@ -73,17 +102,30 @@ export function AskPanel({ matchId, onToast }) {
     try {
       const rec = new SR();
       recognitionRef.current = rec;
-      rec.lang = 'en-IN';
-      rec.interimResults = false;
+      voiceTranscriptRef.current = '';
+      voiceSubmittedRef.current = false;
+      rec.lang = lang === 'hi' ? 'hi-IN' : 'en-IN';
+      rec.continuous = false;
+      rec.interimResults = true;
       rec.maxAlternatives = 1;
       rec.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || '';
-        if (transcript) {
-          setQuestion(transcript);
-          ask(transcript);
+        // Build the full utterance across results without submitting per word.
+        let finalText = '';
+        let interimText = '';
+        for (let i = 0; i < event.results.length; i += 1) {
+          const res = event.results[i];
+          const chunk = res?.[0]?.transcript || '';
+          if (res?.isFinal) finalText += chunk;
+          else interimText += chunk;
+        }
+        const combined = (finalText || interimText).replace(/\s+/g, ' ').trim();
+        if (combined) {
+          voiceTranscriptRef.current = combined;
+          setQuestion(combined);
         }
       };
       rec.onerror = (event) => {
+        voiceSubmittedRef.current = true;
         setListening(false);
         const map = {
           'not-allowed': 'Microphone access is blocked. Allow it in your browser settings.',
@@ -92,7 +134,15 @@ export function AskPanel({ matchId, onToast }) {
         };
         onToast?.(map[event.error] || 'Voice input failed. Type your question instead.');
       };
-      rec.onend = () => setListening(false);
+      rec.onend = () => {
+        setListening(false);
+        const full = voiceTranscriptRef.current.trim();
+        if (full && !voiceSubmittedRef.current) {
+          voiceSubmittedRef.current = true;
+          voiceTranscriptRef.current = '';
+          ask(full);
+        }
+      };
       rec.start();
       setListening(true);
     } catch {
@@ -109,7 +159,7 @@ export function AskPanel({ matchId, onToast }) {
       </div>
 
       <div className="ask-chips" aria-label="Suggested questions">
-        {SUGGESTIONS.map((s) => (
+        {(SUGGESTIONS_BY_LANG[lang] || SUGGESTIONS_BY_LANG.en).map((s) => (
           <button key={s} type="button" className="chip-btn" onClick={() => ask(s)} disabled={loading}>
             {s}
           </button>
@@ -178,7 +228,7 @@ export function AskPanel({ matchId, onToast }) {
             <p className="answer-q">{item.q}</p>
             <p className="answer-a">{item.a}</p>
             <p className="answer-source">
-              <IconSpark size={14} /> {sourceLabel(item.source)}
+              <IconSpark size={14} /> {sourceLabel(item.source, item.lang || lang)}
             </p>
           </article>
         ))}
