@@ -49,6 +49,7 @@ export function createHub() {
   function deliverLocal(matchId, message) {
     const room = rooms.get(matchId);
     if (!room || room.size === 0) return 0;
+    const serialized = typeof message === 'string' ? message : JSON.stringify(message);
     let count = 0;
     for (const client of room) {
       if (client.paused) {
@@ -56,7 +57,7 @@ export function createHub() {
         if (client.queue.length > 5000) client.queue.shift();
         continue;
       }
-      if (sendTo(client, message)) count += 1;
+      if (sendTo(client, serialized)) count += 1;
     }
     return count;
   }
