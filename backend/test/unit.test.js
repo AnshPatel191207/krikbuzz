@@ -4,15 +4,20 @@ import {
   OVERS_PER_INNINGS,
   applyBall,
   bucketForRuns,
+  computeWinProbability,
   createMatchState,
   oversText,
   pointsForPrediction,
   randomOutcome,
   runRate,
   templateCommentary,
+  templateCommentaryLocalized,
 } from '../src/engine/cricket.js';
 import { moderateLocal, normalize } from '../src/services/chatGuard.js';
 import { answerFromData, askMatch, buildFacts, verifyGrounded, REFUSAL } from '../src/services/facts.js';
+import { createBus } from '../src/bus.js';
+import { createHub } from '../src/hub.js';
+import { createLLM } from '../src/services/llm.js';
 
 function play(state, input, seq) {
   return applyBall(state, input, { seq, matchId: 'demo' });
@@ -341,4 +346,136 @@ test('verifyGrounded allows fact numbers and flags unknown ones', () => {
   const check = verifyGrounded('He has 99 runs.', facts);
   assert.equal(check.ok, false);
   assert.deepEqual(check.bad, ['99']);
+});
+
+test('createBus local mode delivers published events to local handler', async () => {
+  const bus = createBus({ redisUrl: '' });
+  const received = [];
+  const info = await bus.init((matchId, msg) => received.push({ matchId, msg }));
+  assert.equal(info.mode, 'local');
+  assert.equal(bus.mode, 'local');
+  await bus.publish('demo', { type: 'ball', seq: 42 });
+  assert.deepEqual(received, [{ matchId: 'demo', msg: { type: 'ball', seq: 42 } }]);
+  await bus.close();
+});
+
+test('createHub queues messages for paused clients and broadcasts once to live ones', () => {
+  const hub = createHub();
+  const sent = [];
+  const liveClient = {
+    matchId: 'demo',
+    paused: false,
+    queue: [],
+    ws: { readyState: 1, bufferedAmount: 0, send: (data) => sent.push(data) },
+  };
+  const pausedClient = {
+    matchId: 'demo',
+    paused: true,
+    queue: [],
+    ws: { readyState: 1, bufferedAmount: 0, send: () => {} },
+  };
+  hub.add(liveClient);
+  hub.add(pausedClient);
+  const count = hub.deliverLocal('demo', { type: 'ball', seq: 7 });
+  assert.equal(count, 1);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(JSON.parse(sent[0]), { type: 'ball', seq: 7 });
+  assert.equal(pausedClient.queue.length, 1);
+  assert.equal(pausedClient.queue[0].seq, 7);
+});
+
+test('createLLM uses FreeAI OpenAI-compatible endpoint and handles AbortError safely', async () => {
+  const originalFetch = globalThis.fetch;
+  let seenUrl = '';
+  let seenAuth = '';
+  let seenModel = '';
+  let attempt = 0;
+  globalThis.fetch = async (url, init) => {
+    attempt += 1;
+    seenUrl = String(url);
+    seenAuth = init?.headers?.authorization || '';
+    const parsed = JSON.parse(init?.body || '{}');
+    seenModel = parsed.model;
+    if (attempt === 1) {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { content: 'FreeAI OK' } }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+  try {
+    const llm = createLLM({
+      freeai: { baseUrl: 'https://www.freeai.com/api/v1', apiKey: 'fai_test_key', model: 'auto/chat:free' },
+    });
+    assert.equal(llm.enabled, true);
+    assert.equal(llm.provider, 'freeai');
+    assert.equal(llm.model, 'auto/chat:free');
+
+    // First call aborts -> wrapped Error (no read-only DOMException message TypeError)
+    await assert.rejects(
+      () => llm.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 250 }),
+      /freeai timed out after 250 ms/
+    );
+    assert.equal(seenUrl, 'https://www.freeai.com/api/v1/chat/completions');
+    assert.equal(seenAuth, 'Bearer fai_test_key');
+    assert.equal(seenModel, 'auto/chat:free');
+
+    // Fresh client succeeds cleanly and sends reasoning: { enabled: false }
+    let seenReasoning = null;
+    globalThis.fetch = async (_url, init) => {
+      const parsed = JSON.parse(init?.body || '{}');
+      seenReasoning = parsed.reasoning;
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: 'FreeAI OK' } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    };
+    const llm2 = createLLM({
+      freeai: { baseUrl: 'https://www.freeai.com/api/v1', apiKey: 'fai_test_key', model: 'auto/chat:free' },
+    });
+    const out = await llm2.chat([{ role: 'user', content: 'hi' }], { timeoutMs: 500 });
+    assert.equal(out, 'FreeAI OK');
+    assert.deepEqual(seenReasoning, { enabled: false });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('localized commentary (EN / Hinglish / Hindi) and win probability stay grounded', () => {
+  const s = createMatchState(1);
+  const { ball } = play(s, { batRuns: 6 }, 1);
+  assert.ok(ball.commentaryByLang?.en);
+  assert.match(ball.commentaryByLang.hinglish, /CHHAKKA!/);
+  assert.match(ball.commentaryByLang.hi, /छक्का!/);
+  assert.match(templateCommentaryLocalized(ball, 'hinglish'), /Arjun Rathore/);
+
+  const wp = computeWinProbability(s);
+  assert.equal(wp.battingPct + wp.bowlingPct, 100);
+  assert.ok(wp.battingPct >= 2 && wp.battingPct <= 98);
+  assert.equal(ball.winProb.battingPct, wp.battingPct);
+});
+
+test('askMatch supports Hinglish and Hindi with same refusal and grounding guardrail', async () => {
+  const facts = sampleFacts();
+  const hiScore = await askMatch({ question: 'What is the score?', facts, llm: { enabled: false }, lang: 'hi' });
+  assert.equal(hiScore.source, 'data');
+  assert.equal(hiScore.lang, 'hi');
+  assert.ok(hiScore.answer.includes('11/1'));
+
+  const hglTop = await askMatch({ question: 'Who is the top scorer?', facts, llm: { enabled: false }, lang: 'hinglish' });
+  assert.equal(hglTop.source, 'data');
+  assert.equal(hglTop.lang, 'hinglish');
+  assert.ok(hglTop.answer.includes('Arjun Rathore'));
+
+  const hglRefusal = await askMatch({ question: 'Weather on Mars?', facts, llm: { enabled: false }, lang: 'hinglish' });
+  assert.equal(hglRefusal.source, 'refusal');
+  assert.match(hglRefusal.answer, /stored match data/i);
+
+  // Off-topic / AI-identity leak must be refused even if LLM tries to answer.
+  const identityLeak = { enabled: true, async chat() { return 'My name is Nemotron. I am created by NVIDIA researchers.'; } };
+  const blockedId = await askMatch({ question: 'Who built you', facts, llm: identityLeak, lang: 'en' });
+  assert.equal(blockedId.source, 'refusal');
+  const blockedOutput = await askMatch({ question: 'Tell me about the venue vibe', facts, llm: identityLeak, lang: 'en' });
+  assert.equal(blockedOutput.source, 'refusal');
 });
