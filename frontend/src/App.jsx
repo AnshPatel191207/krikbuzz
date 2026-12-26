@@ -3,6 +3,7 @@ import { readAuth, saveAuth } from './api.js';
 import { useLiveMatch } from './hooks/useLiveMatch.js';
 import { deriveScore } from './score.js';
 import { Scoreboard } from './components/Scoreboard.jsx';
+import { WinProbSparkline } from './components/WinProbSparkline.jsx';
 import { BallFeed } from './components/BallFeed.jsx';
 import { SummaryCards } from './components/SummaryCards.jsx';
 import { PredictPanel } from './components/PredictPanel.jsx';
@@ -22,6 +23,39 @@ import {
 } from './components/Icons.jsx';
 
 const MATCH_ID = 'demo';
+const LANG_KEY = 'krikbuzz.lang.v1';
+const THEME_KEY = 'krikbuzz.theme.v1';
+const LANGS = [
+  { id: 'en', label: 'EN', title: 'English' },
+  { id: 'hinglish', label: 'Hinglish', title: 'Hinglish commentary & Ask' },
+  { id: 'hi', label: 'हिं', title: 'Hindi (हिंदी)' },
+];
+
+function IconSun() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+    </svg>
+  );
+}
+
+function IconMoon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  );
+}
+
+function IconSystem() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <path d="M8 21h8M12 17v4" />
+    </svg>
+  );
+}
 
 const MOBILE_TABS = [
   { id: 'match', label: 'Match', Icon: IconMatch },
@@ -91,6 +125,22 @@ function useTabsKeyboard() {
 
 export default function App() {
   const [auth, setAuth] = useState(() => readAuth());
+  const [lang, setLang] = useState(() => {
+    try {
+      const saved = localStorage.getItem(LANG_KEY);
+      return saved === 'hinglish' || saved === 'hi' ? saved : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem(THEME_KEY);
+      return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+    } catch {
+      return 'system';
+    }
+  });
   const [tab, setTab] = useState('match');
   const [authModal, setAuthModal] = useState(null); // 'login' | 'signup' | null
   const [menuOpen, setMenuOpen] = useState(false);
@@ -109,6 +159,45 @@ export default function App() {
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), 3400);
   }, []);
+
+  const changeLang = useCallback((nextLang) => {
+    setLang(nextLang);
+    try {
+      localStorage.setItem(LANG_KEY, nextLang);
+    } catch {
+      /* ignore */
+    }
+    const label = nextLang === 'hinglish' ? 'Hinglish' : nextLang === 'hi' ? 'Hindi (हिंदी)' : 'English';
+    showToast(`Commentary & Ask switched to ${label}`);
+  }, [showToast]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next = prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system';
+      try {
+        localStorage.setItem(THEME_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      const label = next === 'system' ? 'System default' : next === 'light' ? 'Light mode' : 'Dark mode';
+      showToast(`Theme: ${label}`);
+      return next;
+    });
+  }, [showToast]);
+
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-color-scheme: light)') : null;
+    const apply = () => {
+      const resolved = theme === 'system' ? (mq?.matches ? 'light' : 'dark') : theme;
+      document.documentElement.dataset.theme = resolved;
+    };
+    apply();
+    if (theme === 'system' && mq?.addEventListener) {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
+  }, [theme]);
 
   useEffect(() => {
     const onOnline = () => setOnline(true);
@@ -199,7 +288,30 @@ export default function App() {
             <span className="brand-live">LIVE</span>
           </a>
           <div className="topbar-right">
+            <div className="lang-switch" role="group" aria-label="Commentary and Ask language">
+              {LANGS.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`lang-btn${lang === item.id ? ' is-active' : ''}`}
+                  onClick={() => changeLang(item.id)}
+                  aria-pressed={lang === item.id}
+                  title={item.title}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
             <ConnBadge conn={live.conn} online={online} />
+            <button
+              type="button"
+              className="icon-btn theme-btn"
+              onClick={toggleTheme}
+              aria-label={`Theme: ${theme}. Click to cycle System, Light, Dark.`}
+              title={theme === 'system' ? 'Theme: System (click for Light)' : theme === 'light' ? 'Theme: Light (click for Dark)' : 'Theme: Dark (click for System)'}
+            >
+              {theme === 'system' ? <IconSystem /> : theme === 'light' ? <IconSun /> : <IconMoon />}
+            </button>
             {token && <PushToggle token={token} onToast={showToast} />}
             {user ? (
               <div className="account" ref={menuRef}>
@@ -265,7 +377,10 @@ export default function App() {
               {live.loading && !score ? (
                 <ScoreSkeleton />
               ) : score ? (
-                <Scoreboard score={score} match={live.match} />
+                <>
+                  <Scoreboard score={score} match={live.match} />
+                  <WinProbSparkline balls={live.balls} score={score} />
+                </>
               ) : null}
 
               <SummaryCards summaries={live.summaries} />
@@ -277,7 +392,7 @@ export default function App() {
                     {latest ? `Latest: over ${latest.overText}` : 'Live commentary'}
                   </span>
                 </div>
-                <BallFeed balls={live.balls} loading={live.loading && live.balls.length === 0} />
+                <BallFeed balls={live.balls} loading={live.loading && live.balls.length === 0} lang={lang} />
               </section>
             </section>
 
@@ -315,7 +430,7 @@ export default function App() {
                       addChatMessage={live.addChatMessage}
                     />
                   )}
-                  {rightTab === 'ask' && <AskPanel matchId={MATCH_ID} onToast={showToast} />}
+                  {rightTab === 'ask' && <AskPanel matchId={MATCH_ID} onToast={showToast} lang={lang} />}
                   {rightTab === 'leaders' && (
                     <Leaderboard
                       leaderboard={live.leaderboard}
