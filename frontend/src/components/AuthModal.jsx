@@ -11,6 +11,8 @@ export function AuthModal({ open, initialMode = 'login', onClose, onAuthed }) {
   const [error, setError] = useState('');
   const dialogRef = useRef(null);
   const firstFieldRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (open) {
@@ -27,7 +29,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onAuthed }) {
     function onKeyDown(e) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -53,7 +55,7 @@ export function AuthModal({ open, initialMode = 'login', onClose, onAuthed }) {
       document.removeEventListener('keydown', onKeyDown);
       if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
